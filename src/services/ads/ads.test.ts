@@ -918,6 +918,30 @@ run("ads pipeline", { timeout: 60_000 }, () => {
     expect(
       (await db.select().from(metaAdEntities)).filter((e) => e.level === "campaign" || e.level === "adset"),
     ).toHaveLength(2);
+    // Meta switched the new ads off before anyone saw them (made before the pixel was connected
+    // to the account): no category rests, the ads are made again. One that was seen and then
+    // stopped does rest its category.
+    const stopAll = () =>
+      db
+        .update(metaAdEntities)
+        .set({ status: "PAUSED", effectiveStatus: "PAUSED" })
+        .where(sql`${metaAdEntities.level} = 'ad'`);
+    await stopAll();
+    const dayAfter = new Date(tomorrow.getTime() + 86_400_000);
+    expect(await ensureAgentAds(db, { meta, ...creator, now: dayAfter }, 250)).toMatchObject({ created: 8 });
+    const seen = (await db.select().from(metaAgentAds)).find(
+      (a) => a.status === "active" && a.subcategoryId === "vacuum",
+    )!;
+    await db
+      .insert(metaAdDaily)
+      .values({ day: "2026-12-01", adId: seen.adId, campaignId: "c", spendCents: 100, impressions: 40 });
+    await stopAll();
+    const dayAfter2 = new Date(dayAfter.getTime() + 86_400_000);
+    await ensureAgentAds(db, { meta, ...creator, now: dayAfter2 }, 250);
+    const live = (await db.select().from(metaAgentAds)).filter((a) => a.status === "active");
+    expect(live.length).toBeGreaterThan(0);
+    expect(live.some((a) => a.subcategoryId === "vacuum")).toBe(false);
+    await db.delete(metaAdDaily).where(sql`${metaAdDaily.adId} = ${seen.adId}`);
     // Meta refuses pictures shaped per placement: the square picture goes everywhere and the
     // refusal is written down. Without ffmpeg there is no Reel, and that is said once a week.
     await db.delete(metaAgentAds);

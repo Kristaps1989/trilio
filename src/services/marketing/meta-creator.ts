@@ -1,6 +1,6 @@
-import { and, desc, eq, gte } from "drizzle-orm";
+import { and, desc, eq, gte, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
-import { marketingActions, metaAdEntities, metaAgentAds } from "@/db/schema";
+import { marketingActions, metaAdDaily, metaAdEntities, metaAgentAds } from "@/db/schema";
 import { companyFromEnv } from "@/config/company";
 import { rigaDay } from "@/domain/analytics/visits";
 import {
@@ -199,14 +199,26 @@ export async function ensureAgentAds(db: Db, deps: CreatorDeps, shareCents: numb
       .where(eq(metaAgentAds.id, ad.id));
   }
   // Its category rests for two weeks: the same picture and words would do no better tomorrow.
+  // An ad stopped before anyone saw it does not count (owner, 7 Dec 2026): Meta switches off
+  // the ads it cannot run, e.g. made before the pixel was connected to the ad account, and
+  // that says nothing about the category.
+  const shown = new Set(
+    (
+      await db
+        .select({ id: metaAdDaily.adId })
+        .from(metaAdDaily)
+        .groupBy(metaAdDaily.adId)
+        .having(sql`sum(${metaAdDaily.impressions}) > 0`)
+    ).map((r) => r.id),
+  );
   const rested = new Set(
     (
       await db
-        .select({ sub: metaAgentAds.subcategoryId, why: metaAgentAds.retiredWhy })
+        .select({ sub: metaAgentAds.subcategoryId, why: metaAgentAds.retiredWhy, adId: metaAgentAds.adId })
         .from(metaAgentAds)
         .where(gte(metaAgentAds.retiredAt, new Date(now.getTime() - REST_DAYS * 86_400_000)))
     )
-      .filter((r) => r.why === "stopped" || r.why === "no_leads")
+      .filter((r) => r.why === "no_leads" || (r.why === "stopped" && shown.has(r.adId)))
       .map((r) => r.sub),
   );
   const wanted = categoriesToAdvertise(
