@@ -190,9 +190,12 @@ export async function ensureAgentAds(db: Db, deps: CreatorDeps, shareCents: numb
   for (const ad of await db.select().from(metaAgentAds).where(eq(metaAgentAds.status, "active"))) {
     const e = entities0.get(ad.adId);
     if (e && !STOPPED.has(e.effectiveStatus) && !STOPPED.has(e.status)) continue;
+    // An ad the account no longer lists at all was deleted, or it belongs to another ad account
+    // (META_AD_ACCOUNT_ID changed, owner 7 Dec 2026): it is forgotten, its category not rested,
+    // so the new account gets its ads at once.
     await db
       .update(metaAgentAds)
-      .set({ status: "paused", retiredAt: now, retiredWhy: "stopped" })
+      .set({ status: "paused", retiredAt: now, retiredWhy: e ? "stopped" : "gone" })
       .where(eq(metaAgentAds.id, ad.id));
   }
   // Its category rests for two weeks: the same picture and words would do no better tomorrow.

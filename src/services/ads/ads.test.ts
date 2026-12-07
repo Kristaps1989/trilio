@@ -903,6 +903,21 @@ run("ads pipeline", { timeout: 60_000 }, () => {
     expect(
       (await db.select().from(marketingActions)).some((a) => a.reason.includes("jauno noformējumu")),
     ).toBe(true);
+    // Another ad account (META_AD_ACCOUNT_ID changed): Meta lists none of the agent's campaign,
+    // ad set or ads. They are forgotten without resting their categories, and the new account
+    // gets its own campaign, ad set and ads in the same run.
+    await db.delete(metaAdEntities);
+    expect(await ensureAgentAds(db, { meta, ...creator, now: tomorrow }, 250)).toEqual({
+      created: 8,
+      retired: 0,
+      failed: 0,
+    });
+    const moved = await db.select().from(metaAgentAds);
+    expect(moved.filter((a) => a.status === "paused" && a.retiredWhy === "gone")).toHaveLength(8);
+    expect(moved.filter((a) => a.status === "active")).toHaveLength(8);
+    expect(
+      (await db.select().from(metaAdEntities)).filter((e) => e.level === "campaign" || e.level === "adset"),
+    ).toHaveLength(2);
     // Meta refuses pictures shaped per placement: the square picture goes everywhere and the
     // refusal is written down. Without ffmpeg there is no Reel, and that is said once a week.
     await db.delete(metaAgentAds);
